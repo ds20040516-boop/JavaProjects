@@ -1,2 +1,4 @@
-https://github.com/ds20040516-boop/JavaProjects
-Task Manager Applicaiton
+# Task Manager Application
+
+Solution for the roadmap.sh project: https://roadmap.sh/projects/task-tracker
+
