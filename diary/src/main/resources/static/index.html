@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advocate Case Diary</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="container">
+    <header>
+        <div>
+            <h1>Advocate Case Diary</h1>
+            <div class="muted">Daily cause list, active cases, and quick registration</div>
+        </div>
+        <a href="/logout">Logout</a>
+    </header>
+
+    <div class="card">
+        <div class="row">
+            <button type="button" id="btnToday" class="secondary selected">Today / Tomorrow (<span id="countToday">0</span>)</button>
+            <button type="button" id="btnActive" class="secondary">Active (<span id="countActive">0</span>)</button>
+            <button type="button" id="btnClosed" class="secondary">Closed (<span id="countClosed">0</span>)</button>
+        </div>
+        <form id="searchForm" class="row" style="margin-top: 10px;">
+            <input id="searchInput" type="search" placeholder="Search case no, client, or opposite party" style="flex: 1; min-width: 220px;">
+            <button type="submit">Search</button>
+            <button type="button" id="btnClear" class="secondary">Clear</button>
+        </form>
+    </div>
+
+    <details class="card">
+        <summary style="cursor: pointer; font-weight: 600;">+ Register New Case</summary>
+        <form id="addCaseForm" style="margin-top: 12px;">
+            <div class="grid">
+                <input name="caseNumber" placeholder="Case No (e.g. CRL/104/2026)" required>
+                <input name="cnrNumber" placeholder="CNR Number (optional)">
+                <input name="oppositeParty" placeholder="Opposite Party" required>
+                <select name="clientSide" required>
+                    <option value="PETITIONER">Petitioner</option>
+                    <option value="RESPONDENT">Respondent</option>
+                </select>
+                <select name="caseType" required>
+                    <option value="CIVIL">Civil</option>
+                    <option value="CRIMINAL">Criminal</option>
+                    <option value="FAMILY">Family</option>
+                    <option value="PROPERTY">Property</option>
+                    <option value="WRIT">Writ</option>
+                    <option value="OTHER">Other</option>
+                </select>
+                <select name="clientId" id="clientSelect" required></select>
+                <select name="courtId" id="courtSelect" required></select>
+                <input name="currentStage" placeholder="Current Stage (e.g. Evidence)">
+                <input name="nextHearingDate" type="date">
+                <input name="totalFee" type="number" step="0.01" min="0" placeholder="Total Fee">
+                <input name="paidFee" type="number" step="0.01" min="0" placeholder="Paid Fee">
+            </div>
+            <div class="row" style="margin-top: 10px;">
+                <button type="submit">Save Case</button>
+                <span id="addCaseMsg" class="muted"></span>
+            </div>
+        </form>
+    </details>
+
+    <div id="message" class="status-msg"></div>
+    <div id="list"></div>
+</div>
+
+<script src="api.js"></script>
+<script>
+    const listEl = document.getElementById("list");
+    const messageEl = document.getElementById("message");
+    const btnToday = document.getElementById("btnToday");
+    const btnActive = document.getElementById("btnActive");
+    const btnClosed = document.getElementById("btnClosed");
+    const searchForm = document.getElementById("searchForm");
+    const searchInput = document.getElementById("searchInput");
+
+    function setSelected(activeBtn) {
+        [btnToday, btnActive, btnClosed].forEach(b => b.classList.toggle("selected", b === activeBtn));
+    }
+
+    function renderCases(cases, inClosedTab) {
+        listEl.innerHTML = "";
+        if (!cases || !cases.length) {
+            messageEl.textContent = "No cases in this view.";
+            return;
+        }
+
+        cases.forEach(c => {
+            const isClosed = (c.caseStatus || "").toUpperCase() === "CLOSED" || inClosedTab;
+            const card = document.createElement("div");
+            card.className = "card";
+
+            const head = document.createElement("div");
+            head.className = "card-head";
+
+            const badge = document.createElement("span");
+            badge.className = "badge";
+            badge.textContent = c.caseNumber || "No Case No";
+
+            const tag = document.createElement("span");
+            tag.className = "muted";
+            tag.textContent = isClosed ? "Status: Closed" : "Next: " + formatDate(c.nextHearingDate);
+
+            head.append(badge, tag);
+
+            const title = document.createElement("h3");
+            title.style.marginTop = "8px";
+            title.textContent = `${c.clientName || "Client"} vs. ${c.oppositeParty || "Opposite Party"}`;
+
+            const sub = document.createElement("p");
+            sub.className = "muted";
+            sub.textContent = [c.courtName, c.caseType, c.currentStage].filter(Boolean).join(" · ");
+
+            const foot = document.createElement("div");
+            foot.className = "card-foot";
+
+            const phone = document.createElement("span");
+            if (c.clientPhone) {
+                const tel = document.createElement("a");
+                tel.href = "tel:" + c.clientPhone;
+                tel.textContent = "Call: " + c.clientPhone;
+                phone.appendChild(tel);
+            }
+
+            const open = document.createElement("a");
+            open.href = "/case.html?id=" + encodeURIComponent(c.id);
+            open.textContent = "Manage Case →";
+
+            foot.append(phone, open);
+            card.append(head, title, sub, foot);
+            listEl.appendChild(card);
+        });
+    }
+
+    async function refreshCounts() {
+        try {
+            const [today, active, closed] = await Promise.all([
+                apiRequest("/diary/cases"),
+                apiRequest("/diary/cases/status/ACTIVE"),
+                apiRequest("/diary/cases/status/CLOSED")
+            ]);
+            if (today) document.getElementById("countToday").textContent = today.length;
+            if (active) document.getElementById("countActive").textContent = active.length;
+            if (closed) document.getElementById("countClosed").textContent = closed.length;
+        } catch (_) {}
+    }
+
+    async function loadDropdowns() {
+        const [clients, courts] = await Promise.all([
+            apiRequest("/diary/clients"),
+            apiRequest("/diary/courts")
+        ]);
+        const clientSelect = document.getElementById("clientSelect");
+        const courtSelect = document.getElementById("courtSelect");
+
+        clientSelect.innerHTML = '<option value="">Select Client</option>';
+        (clients || []).forEach(c => {
+            const opt = document.createElement("option");
+            opt.value = c.id;
+            opt.textContent = c.phone ? `${c.fullName} (${c.phone})` : c.fullName;
+            clientSelect.appendChild(opt);
+        });
+
+        courtSelect.innerHTML = '<option value="">Select Court</option>';
+        (courts || []).forEach(ct => {
+            const opt = document.createElement("option");
+            opt.value = ct.id;
+            opt.textContent = `${ct.courtName} (${ct.city})`;
+            courtSelect.appendChild(opt);
+        });
+    }
+
+    async function loadView(url, activeBtn, label = "") {
+        setSelected(activeBtn);
+        messageEl.textContent = label;
+        try {
+            const cases = await apiRequest(url);
+            if (cases) renderCases(cases, activeBtn === btnClosed);
+        } catch (err) {
+            messageEl.textContent = err.message;
+        }
+    }
+
+    document.getElementById("addCaseForm").addEventListener("submit", async e => {
+        e.preventDefault();
+        const msg = document.getElementById("addCaseMsg");
+        msg.textContent = "Saving...";
+        const f = new FormData(e.target);
+        const body = {
+            caseNumber: f.get("caseNumber"),
+            cnrNumber: f.get("cnrNumber") || null,
+            oppositeParty: f.get("oppositeParty"),
+            clientSide: f.get("clientSide"),
+            caseType: f.get("caseType"),
+            clientId: Number(f.get("clientId")),
+            courtId: Number(f.get("courtId")),
+            currentStage: f.get("currentStage") || null,
+            nextHearingDate: f.get("nextHearingDate") || null,
+            totalFee: f.get("totalFee") ? Number(f.get("totalFee")) : null,
+            paidFee: f.get("paidFee") ? Number(f.get("paidFee")) : null
+        };
+
+        try {
+            const created = await apiRequest("/diary/cases", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body)
+            });
+            if (created && created.id) {
+                window.location.href = "/case.html?id=" + encodeURIComponent(created.id);
+            }
+        } catch (err) {
+            msg.textContent = err.message;
+        }
+    });
+
+    btnToday.addEventListener("click", () => loadView("/diary/cases", btnToday));
+    btnActive.addEventListener("click", () => loadView("/diary/cases/status/ACTIVE", btnActive));
+    btnClosed.addEventListener("click", () => loadView("/diary/cases/status/CLOSED", btnClosed));
+    document.getElementById("btnClear").addEventListener("click", () => {
+        searchInput.value = "";
+        loadView("/diary/cases", btnToday);
+    });
+    searchForm.addEventListener("submit", e => {
+        e.preventDefault();
+        const kw = searchInput.value.trim();
+        if (!kw) return loadView("/diary/cases", btnToday);
+        loadView("/diary/cases/search?keyword=" + encodeURIComponent(kw), null, "Search results for: " + kw);
+    });
+
+    refreshCounts();
+    loadDropdowns().catch(() => {});
+    loadView("/diary/cases", btnToday);
+</script>
+</body>
+</html>

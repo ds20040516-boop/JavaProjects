@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Case Details — Advocate Diary</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="container">
+    <header>
+        <a href="/">← Back to Diary</a>
+        <span id="caseStatusBadge" class="badge"></span>
+    </header>
+
+    <div id="statusMsg" class="status-msg"></div>
+    <div id="caseSummary" class="card"></div>
+
+    <div class="card">
+        <h2>Add Hearing Update</h2>
+        <form id="hearingForm">
+            <div class="grid">
+                <label class="muted">Hearing Date <input name="hearingDate" type="date" style="width: 100%;"></label>
+                <label class="muted">Next Date <input name="nextHearingDate" type="date" required style="width: 100%;"></label>
+            </div>
+            <div style="margin-top: 8px;">
+                <textarea name="proceedingNote" placeholder="Proceeding note" required></textarea>
+            </div>
+            <button type="submit" style="margin-top: 8px;">Save Hearing</button>
+        </form>
+        <div id="hearingList" style="margin-top: 12px;"></div>
+    </div>
+
+    <div class="card">
+        <h2>Client Documents</h2>
+        <form id="docForm" class="row">
+            <select name="documentType" required>
+                <option value="AADHAAR">Aadhaar Card</option>
+                <option value="PAN">PAN Card</option>
+                <option value="PHOTO">Passport Photo</option>
+                <option value="VAKALATNAMA">Vakalatnama</option>
+                <option value="FIR_COPY">FIR / Complaint Copy</option>
+                <option value="ORDER_COPY">Court Order Copy</option>
+                <option value="OTHER">Other Document</option>
+            </select>
+            <input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png" required>
+            <button type="submit">Upload</button>
+        </form>
+        <div id="docList" style="margin-top: 10px;"></div>
+    </div>
+
+    <div class="card">
+        <h2>Court Application Draft</h2>
+        <form id="draftForm" class="row">
+            <select name="applicationType">
+                <option value="CLIENT_EXEMPTION">Client Exemption</option>
+                <option value="ADJOURNMENT">Adjournment</option>
+            </select>
+            <select name="language">
+                <option value="hi">Hindi</option>
+                <option value="en">English</option>
+            </select>
+            <input name="requestedNextDate" type="date" title="Requested next date">
+            <input name="reason" placeholder="Reason (optional)" style="flex: 1; min-width: 180px;">
+            <button type="submit">Generate Draft</button>
+        </form>
+        <div id="draftOutput"></div>
+    </div>
+
+    <div class="card">
+        <h2>Close Case</h2>
+        <form id="closeForm" class="row">
+            <input name="disposalDate" type="date">
+            <input name="disposalRemark" placeholder="Disposal remark" required style="flex: 1; min-width: 220px;">
+            <button type="submit" class="danger">Close Case</button>
+        </form>
+    </div>
+</div>
+
+<script src="api.js"></script>
+<script>
+    const caseId = new URLSearchParams(window.location.search).get("id");
+    const statusMsg = document.getElementById("statusMsg");
+    let currentClientId = null;
+
+    function renderCase(detail) {
+        currentClientId = detail.clientId;
+        document.getElementById("caseStatusBadge").textContent = detail.caseStatus || "Active";
+
+        const summary = document.getElementById("caseSummary");
+        summary.innerHTML = "";
+        const h1 = document.createElement("h1");
+        h1.textContent = `${detail.caseNumber} — ${detail.clientName} vs. ${detail.oppositeParty}`;
+        const meta = document.createElement("p");
+        meta.className = "muted";
+        meta.textContent = `${detail.courtName} (${detail.courtCategory || ""}) · ${detail.caseType || ""} · Next: ${formatDate(detail.nextHearingDate)}`;
+        const fees = document.createElement("p");
+        fees.textContent = `Fees — Total: ₹${detail.totalFee ?? 0} | Paid: ₹${detail.paidFee ?? 0} | Balance: ₹${detail.balanceFee ?? 0}`;
+        summary.append(h1, meta, fees);
+
+        const hList = document.getElementById("hearingList");
+        hList.innerHTML = "";
+        (detail.hearings || []).forEach(h => {
+            const div = document.createElement("div");
+            div.className = "muted";
+            div.style.padding = "6px 0";
+            div.style.borderTop = "1px solid #f3f4f6";
+            div.textContent = `${formatDate(h.hearingDate)} — ${h.proceedingNote} (Next: ${formatDate(h.nextGivenDate)})`;
+            hList.appendChild(div);
+        });
+    }
+
+    async function loadDocuments() {
+        if (!currentClientId) return;
+        const docs = await apiRequest(`/diary/clients/${currentClientId}/documents`);
+        const docList = document.getElementById("docList");
+        docList.innerHTML = "";
+        (docs || []).forEach(d => {
+            const row = document.createElement("div");
+            row.className = "row";
+            row.style.justifyContent = "space-between";
+            row.style.padding = "6px 0";
+            row.style.borderTop = "1px solid #f3f4f6";
+
+            const link = document.createElement("a");
+            link.href = `/diary/clients/${currentClientId}/documents/${d.id}/download`;
+            link.target = "_blank";
+            link.textContent = `${d.documentType}: ${d.originalFileName}`;
+
+            const del = document.createElement("button");
+            del.type = "button";
+            del.className = "secondary";
+            del.textContent = "Delete";
+            del.addEventListener("click", async () => {
+                await apiRequest(`/diary/clients/${currentClientId}/documents/${d.id}`, { method: "DELETE" });
+                loadDocuments();
+            });
+
+            row.append(link, del);
+            docList.appendChild(row);
+        });
+    }
+
+    async function loadCase() {
+        if (!caseId) {
+            statusMsg.textContent = "Missing case ID in URL.";
+            return;
+        }
+        const detail = await apiRequest(`/diary/cases/${encodeURIComponent(caseId)}`);
+        if (!detail) return;
+        renderCase(detail);
+        await loadDocuments();
+    }
+
+    document.getElementById("hearingForm").addEventListener("submit", async e => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        try {
+            const updated = await apiRequest(`/diary/cases/${caseId}/hearing`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    hearingDate: f.get("hearingDate") || null,
+                    nextHearingDate: f.get("nextHearingDate"),
+                    proceedingNote: f.get("proceedingNote")
+                })
+            });
+            if (updated) renderCase(updated);
+            e.target.reset();
+            statusMsg.textContent = "Hearing updated.";
+        } catch (err) {
+            statusMsg.textContent = err.message;
+        }
+    });
+
+    document.getElementById("docForm").addEventListener("submit", async e => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        try {
+            await apiRequest(`/diary/clients/${currentClientId}/documents`, {
+                method: "POST",
+                body: f
+            });
+            e.target.reset();
+            statusMsg.textContent = "Document uploaded.";
+            await loadDocuments();
+        } catch (err) {
+            statusMsg.textContent = err.message;
+        }
+    });
+
+    document.getElementById("draftForm").addEventListener("submit", async e => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        try {
+            const draft = await apiRequest(`/diary/cases/${caseId}/applications`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    applicationType: f.get("applicationType"),
+                    language: f.get("language"),
+                    reason: f.get("reason") || null,
+                    requestedNextDate: f.get("requestedNextDate") || null
+                })
+            });
+            const out = document.getElementById("draftOutput");
+            out.innerHTML = "";
+            const pre = document.createElement("div");
+            pre.className = "draft-box";
+            pre.textContent = [
+                draft.courtHeader,
+                draft.caseTitle,
+                "",
+                draft.subject,
+                "",
+                ...(draft.paragraphs || []),
+                "",
+                draft.dateLine,
+                draft.signatureBlock
+            ].join("\n");
+            out.appendChild(pre);
+        } catch (err) {
+            statusMsg.textContent = err.message;
+        }
+    });
+
+    document.getElementById("closeForm").addEventListener("submit", async e => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        try {
+            await apiRequest(`/diary/cases/${caseId}/close`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    disposalDate: f.get("disposalDate") || null,
+                    disposalRemark: f.get("disposalRemark")
+                })
+            });
+            statusMsg.textContent = "Case closed.";
+            await loadCase();
+        } catch (err) {
+            statusMsg.textContent = err.message;
+        }
+    });
+
+    loadCase().catch(err => {
+        statusMsg.textContent = err.message;
+    });
+</script>
+</body>
+</html>
